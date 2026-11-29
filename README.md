@@ -2,7 +2,7 @@
 
 **An AI-Powered Loan Risk Assessment and Management System**
 
-LoanGuard AI is a full-stack web application designed to simplify loan risk assessment using Machine Learning. It helps applicants submit loan applications and receive risk assessments, while loan officers and administrators can manage applications, monitor loan portfolios, and review applicant information through dedicated dashboards.
+LoanGuard AI is a full-stack web application designed to simplify loan risk assessment using Machine Learning. It allows applicants to submit loan applications and receive risk assessments, while loan officers and administrators can manage applications, monitor loan portfolios, and review applicant information through dedicated dashboards.
 
 The system combines Machine Learning, data preprocessing, feature engineering, and role-based access control to support more informed loan assessment decisions.
 
@@ -58,18 +58,22 @@ The current application prediction module uses the V2 trained model.
 | File | Description |
 |---|---|
 | `loan_model.pkl` | V1 trained model |
-| `loan_model_v2.pkl` | V2 trained model |
+| `loan_model_v2.pkl` | V2 trained model used by the application |
 | `model_metrics.json` | V1 evaluation metrics |
 | `model_metrics_v2.json` | V2 evaluation metrics |
 | `predict.py` | Feature engineering and prediction logic |
 | `train_model.py` | V1 model training script |
+| `train_model_v2.py` | V2 model training script |
+| `generate_dataset_v2.py` | V2 dataset generation script |
 
 ### Dataset Files
+
+The project includes the following datasets:
 
 - `LoanGuard_Preprocessed_Dataset.csv`
 - `LoanGuard_AI_Final_Preprocessed_Dataset_v2.csv`
 
-The datasets are stored in the `data/` directory.
+The datasets are stored in the `data/` directory. Additional processed dataset files are included in the project root for the training pipeline.
 
 ## ⚙️ How It Works
 
@@ -113,7 +117,6 @@ LoanGuard-AI/
 │   │   └── model_metrics_v2.json
 │   │
 │   ├── recommendations/
-│   │
 │   └── routers/
 │
 ├── data/
@@ -135,6 +138,9 @@ LoanGuard-AI/
 │   ├── generate_dataset_v2.py
 │   └── train_model_v2.py
 │
+├── migrate_category_fields.py
+├── migrate_recommendations.py
+├── migrate_student_fields.py
 ├── seed.py
 ├── requirements.txt
 ├── .gitignore
@@ -146,8 +152,8 @@ LoanGuard-AI/
 ### 1. Clone the Repository
 
 ```bash
-git clone YOUR_GITHUB_REPOSITORY_URL
-cd LoanGuard-AI
+git clone https://github.com/pavanibiruda/Loanguard-AI.git
+cd Loanguard-AI
 ```
 
 ### 2. Create a Virtual Environment
@@ -220,7 +226,12 @@ The main objective of LoanGuard AI is to demonstrate how Machine Learning can be
 
 ## 👩‍💻 Contributors
 
-**Project Team:** Add your team members' names here.
+This project was developed collaboratively by:
+
+1. **Biruda Purnima Pavani Ganga**
+2. **Madduri Sri Lakshmi Saranya**
+3. **Aatla Pavani**
+4. **Mynampudi Sri Udaya Chandrika**
 
 ## 📄 License
 
