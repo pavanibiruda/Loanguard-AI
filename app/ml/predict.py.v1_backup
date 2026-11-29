@@ -1,0 +1,167 @@
+"""
+Turns raw, applicant-entered fields into the full engineered feature set the
+model was trained on (same transformations as Data_Engineer.ipynb), runs the
+trained pipeline, and applies the underwriting decision policy.
+
+Fields NOT collected on the application form (Interest_Rate_Percent,
+New_EMI, Income_Stability_Score, Repayment_Consistency_Score, and every
+*_Ratio/*_Percent engineered column) are computed here, the same way a real
+underwriting engine would derive them from bureau + system data rather than
+asking the applicant to type them in.
+"""
+from pathlib import Path
+
+import joblib
+import numpy as np
+import pandas as pd
+
+BASE_DIR = Path(__file__).resolve().parent
+MODEL_PATH = BASE_DIR / "loan_model.pkl"
+
+_pipeline = None
+
+
+def get_pipeline():
+    global _pipeline
+    if _pipeline is None:
+        _pipeline = joblib.load(MODEL_PATH)
+    return _pipeline
+
+
+def estimate_interest_rate(credit_score: float) -> float:
+    """Linear fit against the training data's Credit_Score -> Interest_Rate_Percent
+    relationship (higher score => lower rate), clipped to the observed band."""
+    rate = 17.64 - 0.01406 * credit_score
+    return float(np.clip(rate, 6.5, 12.5))
+
+
+def estimate_income_stability(employment_type: str, employment_years: float) -> float:
+    type_penalty = {
+        "Salaried": 0.0,
+        "Contract": 3.0,
+        "Business Owner": 4.0,
+        "Self-Employed": 5.0,
+        "Freelancer": 6.0,
+    }.get(employment_type, 5.0)
+    years_bonus = min(employment_years, 10.0) * 0.7
+    score = 88.0 + years_bonus - type_penalty
+    return float(np.clip(score, 79.0, 100.0))
+
+
+def estimate_repayment_consistency(
+    late_payments: float, previous_defaults: float, credit_history_years: float
+) -> float:
+    score = 100.0 - late_payments * 4.0 - previous_defaults * 15.0
+    score += min(credit_history_years, 5.0) * 0.5
+    return float(np.clip(score, 60.0, 100.0))
+
+
+def compute_emi(principal: float, annual_rate_percent: float, tenure_months: int) -> float:
+    if tenure_months <= 0:
+        return 0.0
+    monthly_rate = annual_rate_percent / 12 / 100
+    if monthly_rate == 0:
+        return principal / tenure_months
+    factor = (1 + monthly_rate) ** tenure_months
+    return principal * monthly_rate * factor / (factor - 1)
+
+
+def categorize_utilization(pct: float) -> str:
+    if pct <= 30:
+        return "Low"
+    if pct <= 70:
+        return "Medium"
+    return "High"
+
+
+def build_features(raw: dict) -> dict:
+    """raw: applicant-entered fields (see schemas.ApplicationCreate)."""
+    interest_rate = estimate_interest_rate(raw["credit_score"])
+    new_emi = compute_emi(raw["loan_amount"], interest_rate, raw["loan_tenure_months"])
+    total_monthly_obligation = raw["existing_emi"] + new_emi
+    total_income = raw["monthly_income"] + raw["other_monthly_income"]
+    net_worth = raw["assets"] - raw["liabilities"]
+
+    dti_percent = (total_monthly_obligation / total_income * 100) if total_income else 0
+    emi_to_income_percent = (new_emi / total_income * 100) if total_income else 0
+    loan_to_income_ratio = raw["loan_amount"] / (total_income * 12) if total_income else 0
+    networth_to_loan_ratio = net_worth / (raw["loan_amount"] + 1)
+    payment_burden = total_monthly_obligation / (total_income + 1)
+    loan_tenure_years = raw["loan_tenure_months"] / 12
+
+    income_stability_score = estimate_income_stability(
+        raw["employment_type"], raw["employment_years"]
+    )
+    repayment_consistency_score = estimate_repayment_consistency(
+        raw["late_payments"], raw["previous_defaults"], raw["credit_history_years"]
+    )
+
+    engineered = {
+        "Age": raw["age"],
+        "Gender": raw["gender"],
+        "Marital_Status": raw["marital_status"],
+        "Education": raw["education"],
+        "Employment_Type": raw["employment_type"],
+        "Employment_Years": raw["employment_years"],
+        "Monthly_Income": raw["monthly_income"],
+        "Other_Monthly_Income": raw["other_monthly_income"],
+        "Credit_Score": raw["credit_score"],
+        "Credit_History_Years": raw["credit_history_years"],
+        "Credit_Accounts": raw["credit_accounts"],
+        "Credit_Utilization_Percent": raw["credit_utilization_percent"],
+        "Previous_Loans": raw["previous_loans"],
+        "Late_Payments": raw["late_payments"],
+        "Previous_Defaults": raw["previous_defaults"],
+        "Loan_Purpose": raw["loan_purpose"],
+        "Loan_Amount": raw["loan_amount"],
+        "Loan_Tenure_Months": raw["loan_tenure_months"],
+        "Interest_Rate_Percent": interest_rate,
+        "Existing_EMI": raw["existing_emi"],
+        "New_EMI": new_emi,
+        "Total_Monthly_Obligation": total_monthly_obligation,
+        "DTI_Percent": dti_percent,
+        "EMI_to_Income_Percent": emi_to_income_percent,
+        "Assets": raw["assets"],
+        "Liabilities": raw["liabilities"],
+        "Net_Worth": net_worth,
+        "Bank_Balance": raw["bank_balance"],
+        "Income_Stability_Score": income_stability_score,
+        "Repayment_Consistency_Score": repayment_consistency_score,
+        "Total_Income": total_income,
+        "Loan_to_Income_Ratio": loan_to_income_ratio,
+        "NetWorth_to_Loan_Ratio": networth_to_loan_ratio,
+        "Credit_Utilization_Category": categorize_utilization(raw["credit_utilization_percent"]),
+        "Payment_Burden": payment_burden,
+        "Loan_Tenure_Years": loan_tenure_years,
+    }
+    return engineered
+
+
+def decide(default_probability_percent: float) -> tuple[str, str]:
+    """Underwriting policy (configurable business rule): thresholds on the
+    model's predicted probability of default."""
+    if default_probability_percent < 25:
+        return "Low", "Approve"
+    if default_probability_percent < 50:
+        return "Medium", "Manual Review"
+    return "High", "Reject"
+
+
+def predict(raw: dict) -> dict:
+    engineered = build_features(raw)
+    pipeline = get_pipeline()
+
+    feature_order = pipeline.named_steps["preprocessor"].feature_names_in_.tolist()
+    row = pd.DataFrame([{k: engineered[k] for k in feature_order}])
+
+    probability = float(pipeline.predict_proba(row)[0, 1]) * 100
+    risk_score = round(100 - probability, 1)
+    risk_level, recommended_decision = decide(probability)
+
+    return {
+        **engineered,
+        "default_probability_percent": round(probability, 2),
+        "risk_score": risk_score,
+        "risk_level": risk_level,
+        "recommended_decision": recommended_decision,
+    }
